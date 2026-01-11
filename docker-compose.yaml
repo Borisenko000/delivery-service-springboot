@@ -1,0 +1,84 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:16
+    container_name: delivery-db # Имя контейнера
+    environment:
+      POSTGRES_USER: admin # Пользователь
+      POSTGRES_PASSWORD: admin # Пароль
+      POSTGRES_DB: delivery_db # Имя базы данных
+    ports:
+      - "5432:5432" # Проброс портов (хост:контейнер)
+    volumes:
+      - postgres_data:/var/lib/postgresql/data # Сохранение данных
+    restart: always # Автоматический перезапуск
+    healthcheck:
+      test: pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:8.1.1
+    container_name: kafka
+    restart: unless-stopped
+
+    ports:
+      - "29092:29092"   # доступ с ХОСТА (твой ПК) -> Kafka
+      - "9092:9092"     # доступ изнутри docker-сети (обычно можно НЕ публиковать наружу)
+
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+
+    environment:
+      # 1) KRaft режим: идентификатор кластера (ВАЖНО: один и тот же для сохранения данных)
+      CLUSTER_ID: "QSia_wCDSheaY7Tu0SIbcQ"
+
+      # 2) Kafka = и контроллер, и брокер (для 1-node dev)
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "controller,broker"
+
+      # 3) Где контроллер слушает и как сам себя находит
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+
+      # 4) Какие порты Kafka слушает ВНУТРИ контейнера
+      #    - 9092: для других контейнеров
+      #    - 29092: для хоста (твой ПК)
+      #    - 9093: для KRaft controller
+      KAFKA_LISTENERS: "PLAINTEXT://kafka:9092,PLAINTEXT_HOST://0.0.0.0:29092,CONTROLLER://kafka:9093"
+
+      # 5) Что Kafka будет "рекламировать" клиентам (ВАЖНО!)
+      #    - контейнеры должны видеть kafka:9092
+      #    - твой ПК должен видеть localhost:29092
+      KAFKA_ADVERTISED_LISTENERS: "PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092"
+
+      # 6) Соответствие имен listener-ов протоколам
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT"
+
+      # 7) Как брокеры общаются между собой (тут один брокер)
+      KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
+
+      # 8) Для 1 брокера репликации >1 быть не может
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+
+      # 9) Мелочь для ускорения старта консьюмеров в dev
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+
+    healthcheck:
+      test: ["CMD", "bash", "-lc", "kafka-broker-api-versions --bootstrap-server kafka:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  kafka_data:
+  postgres_data:
+
+
+
+
